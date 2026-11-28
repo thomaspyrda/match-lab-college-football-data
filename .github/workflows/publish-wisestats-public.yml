@@ -1,11 +1,8 @@
-name: Publish WiseStats on public standard runner
+name: Publish WiseStats conversion updates (one-time)
 'on':
-  workflow_call:
-    inputs:
-      morning_date:
-        type: string
-        required: false
-  workflow_dispatch: null
+  push:
+    branches: [publish-conversion-2026-11-28]
+    paths: ['.github/workflows/publish-wisestats-public.yml']
 permissions:
   contents: read
 concurrency:
@@ -14,13 +11,14 @@ concurrency:
   queue: single
 jobs:
   publish:
+    if: github.event_name == 'push' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
     - name: Enforce the Eastern morning window
       shell: python
       env:
-        MORNING_DATE: ${{ inputs.morning_date }}
+        MORNING_DATE: "2026-11-28"
       run: |
         from datetime import datetime
         from zoneinfo import ZoneInfo
@@ -28,7 +26,7 @@ jobs:
 
         local = datetime.now(ZoneInfo("America/New_York"))
         expected_date = os.environ.get("MORNING_DATE")
-        cutoff_hour = 17 if expected_date == "2026-11-27" else 11
+        cutoff_hour = 17 if expected_date == "2026-11-28" else 11
         if not 2 <= local.hour < cutoff_hour or (expected_date and expected_date != str(local.date())):
             raise SystemExit("Outside the current 02:00–11:00 Eastern publication window.")
         cutoff = local.replace(hour=cutoff_hour, minute=0, second=0, microsecond=0)
@@ -46,9 +44,18 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: thomaspyrda/wisestats-site
-        ref: main
+        ref: 2ce485475ed27775209d89f71f78ef0e608d7489
         path: site
         token: ${{ secrets.WISESTATS_AUTOMATION_TOKEN }}
+    - name: Apply the approved dated cutoff to the checked-out publisher
+      working-directory: site
+      shell: python
+      run: |
+        from pathlib import Path
+        workflow = Path('.github/workflows/assemble-staging.yml')
+        original = workflow.read_text()
+        assert original.count('2026-11-27') == 3, 'Unexpected cutoff rules'
+        workflow.write_text(original.replace('2026-11-27', '2026-11-28'))
     - name: Checkout private NFL source
       uses: actions/checkout@v4
       with:
