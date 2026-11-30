@@ -552,8 +552,9 @@ jobs:
   start-prop-research:
     name: Start Prop Lab after verified live source publication
     needs:
+    - morning-start
     - publish-verified-site
-    if: always() && (inputs.backup != true) && needs.publish-verified-site.result == 'success'
+    if: always() && needs.publish-verified-site.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -564,11 +565,11 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
         PARENT_RUN: ${{ github.run_id }}
-        MORNING_DATE: ${{ inputs.morning_date }}
+        MORNING_DATE: ${{ needs.morning-start.outputs.morning_date }}
         REPOSITORY: ${{ github.repository }}
       shell: python
       run: |
-        from datetime import datetime
+        from datetime import datetime, timezone
         from zoneinfo import ZoneInfo
         import os
 
@@ -578,9 +579,31 @@ jobs:
         if not 2 <= local.hour < cutoff_hour or (expected_date and expected_date != str(local.date())):
             raise SystemExit("Outside the current 02:00–11:00 Eastern publication window.")
         import json, urllib.request
-        url='https://api.github.com/repos/'+os.environ['REPOSITORY']+'/actions/workflows/prop-lab-scheduled.yml/dispatches'
-        body=json.dumps({'ref':'main','inputs':{'collect_missing':True,'parent_run_id':os.environ['PARENT_RUN']}}).encode()
-        headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json'}
-        with urllib.request.urlopen(urllib.request.Request(url,data=body,headers=headers,method='POST'),timeout=30) as response:
+        actions = 'https://api.github.com/repos/' + os.environ['REPOSITORY'] + '/actions'
+        workflow = actions + '/workflows/prop-lab-scheduled.yml'
+        headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'}
+        start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        from urllib.parse import urlencode
+        query = urlencode({'branch': 'main', 'created': '>=' + start.astimezone(timezone.utc).isoformat(), 'per_page': 100})
+        with urllib.request.urlopen(urllib.request.Request(workflow + '/runs?' + query, headers=headers), timeout=30) as response:
+            research_runs = json.load(response)
+        if research_runs['total_count'] > len(research_runs['workflow_runs']):
+            raise SystemExit('Too many same-day Prop Lab runs to establish a safe handoff.')
+        active = {'queued', 'in_progress', 'waiting', 'pending', 'requested'}
+        for run in research_runs['workflow_runs']:
+            if run['status'] in active:
+                print(f"Prop Lab already active today: {run['html_url']}")
+                raise SystemExit(0)
+            if run['conclusion'] == 'success':
+                jobs_url = f"{actions}/runs/{run['id']}/jobs?per_page=100"
+                with urllib.request.urlopen(urllib.request.Request(jobs_url, headers=headers), timeout=30) as response:
+                    jobs = json.load(response)['jobs']
+                if any(job['name'].startswith('Publish and verify completed Prop Lab research / ')
+                       and job['conclusion'] == 'success' for job in jobs):
+                    print(f"Prop Lab already published today: {run['html_url']}")
+                    raise SystemExit(0)
+
+        body = json.dumps({'ref': 'main', 'inputs': {'collect_missing': True, 'parent_run_id': os.environ['PARENT_RUN']}}).encode()
+        with urllib.request.urlopen(urllib.request.Request(workflow + '/dispatches', data=body, headers=headers, method='POST'), timeout=30) as response:
             if response.status!=204:raise SystemExit('Prop Lab start was not accepted')
         print('Prop Lab dispatched after successful live source verification.')
