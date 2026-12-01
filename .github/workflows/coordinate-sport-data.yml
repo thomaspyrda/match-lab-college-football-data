@@ -1,5 +1,5 @@
 name: Ordered Active Sports Morning Update
-run-name: ${{ inputs.backup && 'morning backup data pipeline' || 'morning daily data pipeline' }}
+run-name: ${{ inputs.force_publish && 'forced verified site publish' || (!inputs.scheduled_morning && 'manual data pipeline') || (inputs.backup && 'morning backup data pipeline' || 'morning daily data pipeline') }}
 'on':
   workflow_dispatch:
     inputs:
@@ -17,6 +17,14 @@ run-name: ${{ inputs.backup && 'morning backup data pipeline' || 'morning daily 
         description: Retry unfinished source statistics without paid market collection
         type: boolean
         default: false
+      force_publish:
+        description: Publish current main with verified inputs and hand off to Prop Lab
+        type: boolean
+        default: false
+      scheduled_morning:
+        description: Apply the automated morning window (set by the dated launcher)
+        type: boolean
+        default: false
       morning_date:
         description: Eastern date supplied by the scheduled launcher
         type: string
@@ -32,6 +40,7 @@ concurrency:
   queue: max
 jobs:
   morning-start:
+    if: inputs.force_publish != true && github.ref == 'refs/heads/main'
     name: Check authoritative sources before scheduling calculations
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -44,6 +53,7 @@ jobs:
       nfl_leaders: ${{ steps.plan.outputs.nfl_leaders }}
     env:
       MORNING_DATE: ${{ inputs.morning_date }}
+      SCHEDULED_MORNING: ${{ inputs.scheduled_morning && !inputs.force_publish }}
     steps:
     - name: Enforce the current Eastern morning window
       id: window
@@ -55,9 +65,10 @@ jobs:
 
         local = datetime.now(ZoneInfo("America/New_York"))
         expected_date = os.environ.get("MORNING_DATE")
-        cutoff_hour = 17 if expected_date == "2026-11-27" else 11
-        if not 2 <= local.hour < cutoff_hour or (expected_date and expected_date != str(local.date())):
-            raise SystemExit("Outside the current 02:00–11:00 Eastern publication window.")
+        if expected_date and expected_date != str(local.date()):
+            raise SystemExit("Requested publication date is no longer current in Eastern time.")
+        if os.environ["SCHEDULED_MORNING"] == "true" and not 2 <= local.hour < 11:
+            raise SystemExit("Outside the scheduled 02:00–11:00 Eastern publication window.")
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"morning_date={local.date()}\n")
     - uses: actions/checkout@v4
@@ -537,10 +548,11 @@ jobs:
     - morning-start
     - verify-live-morning
     - record-completed-inputs
-    if: always() && needs.record-completed-inputs.result == 'success'
+    if: always() && github.ref == 'refs/heads/main' && (inputs.force_publish || needs.record-completed-inputs.result == 'success')
     uses: ./.github/workflows/publish-wisestats-public.yml
     with:
       morning_date: ${{ needs.morning-start.outputs.morning_date }}
+      scheduled_morning: ${{ inputs.scheduled_morning && !inputs.force_publish }}
     secrets: inherit
   nba-live-markets:
     needs:
@@ -554,7 +566,7 @@ jobs:
     needs:
     - morning-start
     - publish-verified-site
-    if: always() && needs.publish-verified-site.result == 'success'
+    if: always() && needs.publish-verified-site.result == 'success' && (inputs.scheduled_morning || inputs.force_publish)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -566,6 +578,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         PARENT_RUN: ${{ github.run_id }}
         MORNING_DATE: ${{ needs.morning-start.outputs.morning_date }}
+        SCHEDULED_MORNING: ${{ inputs.scheduled_morning && !inputs.force_publish }}
         REPOSITORY: ${{ github.repository }}
       shell: python
       run: |
@@ -575,9 +588,10 @@ jobs:
 
         local = datetime.now(ZoneInfo("America/New_York"))
         expected_date = os.environ.get("MORNING_DATE")
-        cutoff_hour = 17 if expected_date == "2026-11-27" else 11
-        if not 2 <= local.hour < cutoff_hour or (expected_date and expected_date != str(local.date())):
-            raise SystemExit("Outside the current 02:00–11:00 Eastern publication window.")
+        if expected_date and expected_date != str(local.date()):
+            raise SystemExit("Requested publication date is no longer current in Eastern time.")
+        if os.environ["SCHEDULED_MORNING"] == "true" and not 2 <= local.hour < 11:
+            raise SystemExit("Outside the scheduled 02:00–11:00 Eastern publication window.")
         import json, urllib.request
         actions = 'https://api.github.com/repos/' + os.environ['REPOSITORY'] + '/actions'
         workflow = actions + '/workflows/prop-lab-scheduled.yml'

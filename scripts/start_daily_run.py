@@ -12,8 +12,7 @@ def main():
     parser.add_argument('--mode', choices=('requested', 'morning'), default='morning')
     args = parser.parse_args()
     local = datetime.now(ZoneInfo('America/New_York'))
-    cutoff_hour = 17 if args.mode == 'requested' and str(local.date()) == '2026-11-27' else 11
-    if not 2 <= local.hour < cutoff_hour:
+    if not 2 <= local.hour < 11:
         raise SystemExit('Outside the 02:00–11:00 Eastern publication window.')
     backup_requested = False
     if args.mode == 'requested':
@@ -45,7 +44,7 @@ def main():
     if primary_exists and not backup_requested:
         print('This morning cycle already started; no duplicate dispatch.')
         return
-    body = json.dumps({'ref': 'main', 'inputs': {'sport': 'all', 'morning_date': str(local.date()), 'backup': backup_requested and primary_exists}}).encode()
+    body = json.dumps({'ref': 'main', 'inputs': {'sport': 'all', 'morning_date': str(local.date()), 'backup': backup_requested and primary_exists, 'scheduled_morning': True}}).encode()
     request = urllib.request.Request(base+'/dispatches', data=body, headers={**headers, 'Content-Type': 'application/json'}, method='POST')
     with urllib.request.urlopen(request, timeout=30) as response:
         if response.status != 204: raise SystemExit('Primary dispatch was not accepted')
