@@ -25,8 +25,9 @@ def require_collection(value, now):
         raise ValueError('No verified collection since 2:00 a.m. Eastern: ' + value)
 
 
-def plan(sport, root, now):
+def plan(sport, root, now, *, allow_retained_boxes=False, retained=None):
     paths = []
+    retained_boxes = False
     unchanged = verified_no_change(sport, Path(os.environ.get("WISESTATS_PLAN_ROOT", root)), now)
     if sport == 'nfl':
         ranking = json.loads((root / 'data/nfl-rankings.json').read_text())
@@ -47,7 +48,10 @@ def plan(sport, root, now):
             component = json.loads((root / f'data/{sport}/pipeline/{name}.json').read_text())
             if not unchanged: require_collection(component['collected_at'], now)
             if component.get('pending') or (name == 'results' and component.get('retained_schedules')):
-                raise ValueError(sport + ' ' + name + ': source items are still pending; see component diagnostics')
+                if allow_retained_boxes and sport == 'cbb' and name in ('boxes', 'players', 'metrics'):
+                    retained_boxes = True
+                else:
+                    raise ValueError(sport + ' ' + name + ': source items are still pending; see component diagnostics')
         if sport == 'cbb':
             paths = ['cbb/dashboard/data/dashboard.json', 'cbb/dashboard/data/completed-games.json',
                      'data/cbb/strength-rankings.json', 'data/cbb/metric-ranks.json',
@@ -69,6 +73,14 @@ def plan(sport, root, now):
         except Exception as exc:
             raise ValueError('availability: ' + str(exc)) from exc
         paths.append(availability)
+    if retained_boxes:
+        # Component jobs retain validated data when individual inputs lag.
+        for path in paths:
+            if not json.loads((root / path).read_text()):
+                raise ValueError('Missing retained CBB payload: ' + path)
+        if retained is not None:
+            retained.add(sport)
+        print('::warning::CBB inputs pending; publishing available verified payloads with the pending status intact.')
     return paths
 
 
@@ -97,9 +109,13 @@ def main():
     report = {}
     for sport in sports:
         try:
-            paths = plan(sport, args.root, datetime.now(timezone.utc))
-            report[sport] = {'source': 'ready', 'live': 'unchecked'}
+            retained = set()
+            paths = plan(sport, args.root, datetime.now(timezone.utc),
+                         allow_retained_boxes=args.source_only, retained=retained)
+            report[sport] = {'source': 'retained' if sport in retained else 'ready', 'live': 'unchecked'}
             if args.source_only:
+                if sport in retained:
+                    continue
                 print(sport + ': morning source inputs ready; final live publication is verified separately by the publisher')
                 continue
             host = 'https://wisestats.bet/nfl/' if sport == 'nfl' else HOST
