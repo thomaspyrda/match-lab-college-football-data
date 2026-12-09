@@ -1,0 +1,41 @@
+name: Isolated basketball shot source probe
+on:
+  push:
+    branches: [research/shot-source-probe]
+    paths: [.github/workflows/shot-source-probe.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check source availability (no raw data or secrets logged)
+        env:
+          DUNKAPI_API_KEY: ${{ secrets.DUNKAPI_API_KEY }}
+          CBBD_API_KEY: ${{ secrets.CBBD_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request, urllib.error
+          def request(url,key,params=None):
+              if not key: return None,'missing secret'
+              headers={'x-api-key':key,'Content-Type':'application/json'} if params is not None else {'Authorization':'Bearer '+key}
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers=headers,data=json.dumps(params).encode() if params is not None else None),timeout=25) as r:
+                      return json.load(r),'ok'
+              except urllib.error.HTTPError as e: return None,'HTTP '+str(e.code)
+              except Exception as e: return None,type(e).__name__
+          for defense in (False,True):
+              data,status=request('https://mcp.dunkapi.com/v1/get_shot_chart',os.getenv('DUNKAPI_API_KEY'),{'team':'BOS','season':2027,'season_type':'regular','opponent':defense,'include_shots':False})
+              print('NBA defense' if defense else 'NBA offense',status)
+              if isinstance(data,dict):
+                  d=data.get('data',data)
+                  if isinstance(d,dict):
+                      print('season',d.get('season'),'zones',len(d.get('zones',[])),'attempts',d.get('field_goal_attempts'),'schema',sorted(d.keys()))
+          data,status=request('https://api.collegebasketballdata.com/plays/date?date=2026-12-08&shootingPlaysOnly=true',os.getenv('CBBD_API_KEY'))
+          print('CBBD',status)
+          if isinstance(data,list):
+              shots=[p for p in data if p.get('shootingPlay') and isinstance(p.get('shotInfo'),dict)]
+              locations=[p for p in shots if isinstance(p['shotInfo'].get('location'),dict) and all(isinstance(p['shotInfo']['location'].get(k),(int,float)) for k in ('x','y'))]
+              print('shots',len(shots),'located',len(locations),'games',len({p.get('gameId') for p in shots}),'ranges',sorted({str(p['shotInfo'].get('range')) for p in shots}))
+          PY
