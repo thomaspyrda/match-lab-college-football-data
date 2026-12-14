@@ -37,6 +37,10 @@ def build_team(data, team_id, lookup, completed, year):
                'location':'Home' if sides[team_id]['homeAway']=='home' else 'Away',
                'neutral':bool(comp.get('neutralSite')), 'opponent_slug':lookup[other]['slug'],
                'opponent_name':lookup[other]['name'], 'status':status.get('description','Scheduled')}
+        notes = ' '.join(str(n.get('headline','')) for n in comp.get('notes',[]) if isinstance(n,dict))
+        if 'championship' in notes.lower() and ('cup' in notes.lower() or 'in-season tournament' in notes.lower()):
+            row['nba_cup_final']=True
+            row['counts_toward_regular_season']=False
         if gid in completed:
             row.update(completed[gid])
             row['date']=date
@@ -54,15 +58,17 @@ def build_team(data, team_id, lookup, completed, year):
     for gid, row in completed.items():
         if gid not in games: games[gid] = row
     rows = sorted(games.values(), key=lambda g:(g['date'],str(g['game_id'])))
-    if not 80 <= len(rows) <= 82:
+    cup_finals = sum(g.get('nba_cup_final') is True for g in rows)
+    regular_count = len(rows)-cup_finals
+    if cup_finals > 1 or not 80 <= regular_count <= 82:
         raise ValueError(f'Incomplete full NBA schedule for {team_id}: {len(rows)} games')
-    pending = 82-len(rows)
+    pending = 82-regular_count
     for i in range(pending):
         rows.append({'game_id':f'nba-cup-tbd-{team_id}-{i+1}', 'date':None,
                      'location':'TBD','opponent_name':'NBA Cup scheduling — opponent/date TBD',
                      'status':'NBA Cup schedule slot pending','schedule_pending':True})
     for n,row in enumerate(rows,1):row['game_number']=n
-    return {'games':rows,'dated_games':82-pending,'pending_cup_games':pending,'source':f'https://www.espn.com/nba/team/schedule/_/id/{team_id}/season/{year}'}
+    return {'games':rows,'dated_games':len(rows)-pending,'regular_season_dated_games':regular_count,'cup_final_games':cup_finals,'pending_cup_games':pending,'source':f'https://www.espn.com/nba/team/schedule/_/id/{team_id}/season/{year}'}
 
 
 def main():
@@ -82,7 +88,7 @@ def main():
     if dashboard_path.exists():
         verify_nba_schedule_results(output, json.loads(dashboard_path.read_text()))
     (ROOT/'nba/teams/data/current-schedule.json').write_text(json.dumps(output,ensure_ascii=False,separators=(',',':'))+'\n')
-    print('Published all 30 full schedules: 82 games/slots per team, including explicit unassigned NBA Cup slots.')
+    print('Published all 30 full schedules: 82 regular-season games/slots per team, plus a verified NBA Cup final where applicable.')
 
 
 if __name__=='__main__':main()
