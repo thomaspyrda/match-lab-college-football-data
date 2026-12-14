@@ -79,9 +79,9 @@ def rank_board(teams):
             previous = value
 
 def enrich(payload):
-    games = payload.get("games") or []
-    if not games:
-        raise ValueError("Refusing to publish an empty dashboard")
+    games = payload.get("games")
+    if not isinstance(games, list):
+        raise ValueError("Missing or malformed dashboard games list")
     # Use only weeks preceding each matchup; no future/own-game statistics.
     windows = sorted({(int(g["season"]), int(g["week"]) - 1) for g in games})
     boards, metadata = {}, []
