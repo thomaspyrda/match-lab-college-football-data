@@ -102,7 +102,55 @@ def calculate(seed,ledger,registry,now=None,previous=None):
     output={'model':'betwise_cbb_strength_v1','season':seed['season'],'season_label':f"{seed['season']-1}–{str(seed['season'])[-2:]}",'updated_at':now.isoformat(),'status':'Preseason' if not audit else 'In season','games_evaluated':len(seen),'data_through':max(byday,default=None),'sources':seed['sources'],'preseason_frozen_at':seed['frozen_at'],'coverage':{'pending_games':len(ledger.get('pending_games',[]))},'teams':rows}
     # Unverified final boxes remain queued for retry; verified games must still publish.
     # Every included game is independently validated above; do not include pending results.
-    return output,audit
+    return apply_v25(output,ledger,previous),audit
+
+
+# V2.5: retain the independently calculated V1 ranks as the daily opponent baseline.
+RESULT_TIERS=((10,2.5,.25),(25,2,.4),(50,1.6,.6),(100,1,.85),(150,.8,1),(200,.65,1.25),(250,.5,1.75),(299,.35,2),(math.inf,.2,2.5))
+def game_value(rank,margin,legacy=False):
+    if not margin: raise ValueError('Tied final score')
+    _,win,loss=next(t for t in RESULT_TIERS if rank<=t[0]) if rank is not None else (0,0,3)
+    k=abs(margin)
+    if legacy:
+        return win if margin>0 else -loss*(.5 if k<=3 else .75 if k<=6 else .9 if k<=10 else 1) if rank is not None and rank<=50 else -loss
+    idx=0 if k<=5 else 1 if k<=15 else 2 if k<=25 else 3 if k<=35 else 4
+    return win*(1,1.05,1.10,1.15,1.20)[idx] if margin>0 else -loss*(.5,1,1.25,1.5,1.75)[idx]
+
+def apply_v25(output,ledger,previous=None):
+    rows=output['teams']
+    ranks={str(t['team_id']):t['rank'] for t in rows}
+    n=len(rows)
+    values=defaultdict(list);legacy=defaultdict(list);schedules=defaultdict(list);wins=defaultdict(int)
+    for g in ledger.get('games',[]):
+        ids=list(g['teams'])
+        for i in ids:
+            if i not in ranks:continue
+            j=next(x for x in ids if x!=i);r=ranks.get(j)
+            m=g['teams'][i]['points']-g['teams'][j]['points']
+            values[i].append(game_value(r,m));legacy[i].append(game_value(r,m,True))
+            if r is not None:
+                schedules[i].append(1-(r-1)/max(1,n-1));wins[i]+=int(m>0)
+    def avg(a):return statistics.fmean(a) if a else 0.0
+    def norm(a):
+        mean=avg(a);sd=statistics.pstdev(a) or 1.0
+        return mean,sd
+    baseline=norm([avg(legacy[str(t['team_id'])]) for t in rows])
+    eff=norm([t['rating'] for t in rows])
+    sos=norm([avg(schedules[str(t['team_id'])]) for t in rows])
+    wp=norm([wins[str(t['team_id'])]/max(1,t['d1_games']) for t in rows])
+    prev={str(t['team_id']):t['rank'] for t in (previous or {}).get('teams',[])}
+    for t in rows:
+        i=str(t['team_id']);q=avg(values[i]);s=avg(schedules[i]);w=wins[i]/max(1,t['d1_games'])
+        t['v1_rank']=ranks[i];t['quality_game_value']=q;t['result_sos']=s;t['d1_win_pct']=w
+        t['v25_score']=.25*(t['rating']-eff[0])/eff[1]+.40*(q-baseline[0])/baseline[1]+.20*(w-wp[0])/wp[1]+.15*(s-sos[0])/sos[1]
+    if ledger.get('games'):
+        rows.sort(key=lambda t:(-t['v25_score'],t['v1_rank']))
+        center,scale=norm([t['v25_score'] for t in rows])
+        for k,t in enumerate(rows,1):
+            t['rank']=k;t['rank_change']=prev.get(str(t['team_id']),k)-k;t['strength_score']=50+10*(t['v25_score']-center)/scale
+    output['model']='betwise_cbb_strength_v2_5'
+    output['model_weights']={'efficiency':.25,'quality_results':.40,'d1_win_pct':.20,'result_sos':.15}
+    return output
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--season',type=int,default=2027);args=p.parse_args()
