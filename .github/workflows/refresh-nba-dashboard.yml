@@ -61,13 +61,13 @@ jobs:
         # Keep the commit clean before rebasing against other sports' publications.
         # Only explicitly staged verified NBA files are published.
         git restore --worktree .
-        for attempt in 1 2 3 4 5; do
+        for attempt in $(seq 1 12); do
           git fetch origin main
           git rebase origin/main || { git rebase --abort; exit 1; }
           if git push origin HEAD:main; then
             exit 0
           fi
-          sleep $((attempt * 3))
+          sleep $((attempt * 3 + RANDOM % 8))
         done
-        echo "Unable to publish after five safe push attempts" >&2
+        echo "Unable to publish after twelve safe push attempts" >&2
         exit 1
