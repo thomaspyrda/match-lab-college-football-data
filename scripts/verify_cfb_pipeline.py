@@ -29,7 +29,9 @@ def verify(root=ROOT):
     archived = {str(g['game_id']) for g in details['games'] if g.get('result')}
     assert expected <= archived, 'Team pages missing verified completed games'
     dashboard = read(root / 'cfb-dashboard-preview/data/dashboard.json')
-    assert dashboard['games'], 'Published CFB dashboard is empty'
+    expected_slate = {str(g['game_id']) for g in results['payload']['files']['data/upcoming.json']['games']}
+    assert isinstance(dashboard['games'], list), 'Malformed CFB dashboard'
+    assert {str(g['game_id']) for g in dashboard['games']} == expected_slate, 'Dashboard differs from verified slate'
     status = read(store / 'status.json')
     assert status['components']['results']['collected_at'] == results['collected_at'], 'Dashboard has not published the latest verified results'
     for name, document in components.items():
