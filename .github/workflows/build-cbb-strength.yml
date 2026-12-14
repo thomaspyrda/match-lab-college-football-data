@@ -11,8 +11,34 @@ concurrency:
   cancel-in-progress: false
   queue: max
 jobs:
+  manual-results:
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Build CBB Team Strength'
+    uses: ./.github/workflows/cbb-collect-component.yml
+    with:
+      component: results
+    secrets: inherit
+  manual-boxes:
+    needs: manual-results
+    if: needs.manual-results.result == 'success'
+    uses: ./.github/workflows/cbb-collect-component.yml
+    with:
+      component: boxes
+    secrets: inherit
+  manual-metrics:
+    needs: manual-boxes
+    if: needs.manual-boxes.result == 'success'
+    uses: ./.github/workflows/cbb-collect-component.yml
+    with:
+      component: metrics
+    secrets: inherit
   build:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    needs: [manual-results, manual-boxes, manual-metrics]
+    if: >-
+      always() && !cancelled() &&
+      ((github.event_name == 'workflow_dispatch' && github.workflow == 'Build CBB Team Strength' &&
+        needs.manual-results.result == 'success' && needs.manual-boxes.result == 'success' && needs.manual-metrics.result == 'success') ||
+       (!(github.event_name == 'workflow_dispatch' && github.workflow == 'Build CBB Team Strength') &&
+        (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')))
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -54,3 +80,11 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/deploy-pages.yml
+
+  publish-wisestats:
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Build CBB Team Strength'
+    needs: build
+    uses: ./.github/workflows/publish-wisestats-public.yml
+    secrets: inherit
+    permissions:
+      contents: read
