@@ -53,8 +53,11 @@ def main():
     year = now.astimezone(ET).year
     fixtures = {}
     completed_by_team = {}
-    for week in range(1, 18):
-        rows = request("/games", year=year, seasonType="regular", week=week)
+    for phase, week in [("regular", w) for w in range(1, 18)] + [("postseason", None)]:
+        params = dict(year=year, seasonType=phase)
+        if week is not None: params["week"] = week
+        rows = request("/games", **params)
+        if not isinstance(rows, list): raise ValueError("Invalid CFBD schedule response")
         for g in rows:
             kickoff = parse_date(g.get("startDate"))
             if g.get("completed") and kickoff and kickoff < now and g.get("homePoints") is not None and g.get("awayPoints") is not None:
@@ -71,15 +74,13 @@ def main():
                             "points": scored, "allowed": allowed, "opponent_abbr": None,
                         }
                         completed_by_team.setdefault(canon(school), []).append(entry)
-            if not kickoff or not now <= kickoff < end:
+            if g.get("completed") or not kickoff or not now <= kickoff < end:
                 continue
             away, home = g.get("awayTeam"), g.get("homeTeam")
             if not away or not home or (canon(away) not in fbs and canon(home) not in fbs):
                 continue
             fixtures[str(g["id"])] = g
 
-    if not fixtures:
-        raise RuntimeError("No upcoming FBS games from CFBD; refusing empty publication")
 
     def team(name, side, fixture):
         cached = known_teams.get(canon(name), {})
@@ -124,6 +125,7 @@ def main():
         if cached:
             row = dict(cached)
             row["kickoff"] = g.get("startDate")
+            row["season_type"] = g.get("seasonType", "regular")
             row["away"] = fresh_team(row["away"], g["awayTeam"])
             row["home"] = fresh_team(row["home"], g["homeTeam"])
         else:
@@ -137,6 +139,7 @@ def main():
                 "weather": {"summary": "Forecast unavailable"}, "matchup_metrics": [],
                 "featured_mismatch": None, "market_trends": [], "players": [], "trends": []
             }
+        row["season_type"] = g.get("seasonType", "regular")
         games.append(row)
     games.sort(key=lambda x: x["kickoff"])
     # Coverage is compared against every FBS-involved matchup returned by the source.
@@ -144,7 +147,7 @@ def main():
         raise RuntimeError("Coverage check failed")
     existing["games"] = games
     existing.setdefault("slate", {})["generated_at"] = now.isoformat()
-    existing["slate"]["schedule_source"] = "CFBD /games weekly; FBS membership"
+    existing["slate"]["schedule_source"] = "CFBD /games regular and postseason; FBS membership"
     existing["slate"]["window_utc"] = {"start": now.isoformat(), "end": end.isoformat()}
     existing["slate"]["schedule_count"] = len(games)
     (OUT.parent/'location-records.json').write_text(json.dumps({'updated_at':now.isoformat(),'teams':{str(t.get('espn_id')):t.get('location_splits',{}) for g in games for t in (g['away'],g['home'])}},separators=(',',':'))+'\n')
