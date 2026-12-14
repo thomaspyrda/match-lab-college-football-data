@@ -48,7 +48,12 @@ def verify():
         for name in names:
             assert status['payload']['components'].get(name) == components[name]['collected_at'], kind + ': stale ' + name
     data = p.read(p.ROOT / 'cbb/dashboard/data/dashboard.json')
-    assert data['schema_version'] == 2 and len(data['teams']) >= p.MIN_D1_TEAMS, 'Dashboard contract changed'
+    assert data['schema_version'] == 2 and isinstance(data['teams'], dict), 'Dashboard contract changed'
+    # Compact dashboard contains only teams participating in upcoming matchups.
+    # Full D1 coverage is verified above against the registry and results.
+    assert set(data['teams']) <= known, 'Unknown dashboard team'
+    for game in data['games']:
+        assert game['away'] != game['home'] and all(str(game[side]) in data['teams'] for side in ('away', 'home')), 'Unresolved dashboard participant'
     assert len({g['id'] for g in data['games']}) == len(data['games']), 'Duplicate upcoming matchup'
     finals = p.read(p.ROOT / 'cbb/dashboard/data/completed-games.json')['games']
     assert {str(g['id']) for g in finals} == {str(g['id']) for g in games if set(g['teams']) <= known}, 'Dashboard finals do not match verified D1 boxes'
