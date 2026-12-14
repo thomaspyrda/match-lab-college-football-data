@@ -147,7 +147,17 @@ def split_source(text):
     if hashlib.sha256((text.rstrip() + '\n').encode()).hexdigest() != SOURCE_HASH:
         raise ValueError('CFB source revision changed; validate component boundaries before publication')
     a, b, c, d, e = (text.index(x) for x in (BOUNDARY, METRICS, PLAYERS, UPCOMING, RANKINGS))
-    return dict(common=text[:a], schedule=text[a:b] + text[d:e], results=text[a:b] + text[d:e] + text[e:],
+    # Extend only the upcoming slate, leaving the pinned regular-season model intact.
+    schedule = text[a:b] + text[d:e]
+    anchor = ' future=api("/games",year=now.year,seasonType="regular",week=week)'
+    assert schedule.count(anchor) == 1, 'Unexpected CFB schedule boundary'
+    schedule = schedule.replace(anchor, anchor + '\n if week==candidate_weeks[-1]:\n  future += api("/games",year=now.year,seasonType="postseason")')
+    # Postseason provider week numbers restart at 1. Use the latest regular
+    # season cutoff for pregame features, and retain the actual phase separately.
+    schedule = schedule.replace('if not (now<=kickoff<=end):continue', 'if g.get("completed") or not (now<=kickoff<end):continue')
+    schedule = schedule.replace('fl={str(x.get("id")):pickline(x) for x in future_lines}', 'fl={str(x.get("id")):pickline(x) for x in future_lines + (api("/lines",year=now.year,seasonType="postseason") if week==candidate_weeks[-1] else [])}')
+    schedule = schedule.replace('"season":now.year,"week":week,"start_date":g.get("startDate")', '"season":now.year,"week":week,"season_type":g.get("seasonType","regular"),"start_date":g.get("startDate")')
+    return dict(common=text[:a], schedule=schedule, results=schedule + text[e:],
                 metrics=text[b:c], players=text[c:d])
 
 
@@ -448,7 +458,7 @@ def assemble(root, store):
     # Reuse the current schedule/form/location calculations with verified cached
     # responses, so rest days and By Location use the same completed-game cutoff.
     schedule = runpy.run_path(str(store.parents[2] / 'refresh_cfb_dashboard_schedule_only.py'))['main']
-    all_games = {str(g['id']): g for g in results['payload']['team_games'] if g.get('seasonType') == 'regular'}
+    all_games = {str(g['id']): g for g in results['payload']['team_games']}
     for key, rows in results['payload']['responses'].items():
         if key.startswith('/games?'):
             all_games.update({str(g['id']): g for g in rows})
@@ -456,7 +466,7 @@ def assemble(root, store):
         if route == '/teams/fbs':
             return results['payload']['responses'][query_key(route, params)]
         if route == '/games':
-            return [g for g in all_games.values() if int(g.get('week') or 0) == int(params['week'])]
+            return [g for g in all_games.values() if (g.get('seasonType') or 'regular') == params.get('seasonType','regular') and ('week' not in params or int(g.get('week') or 0) == int(params['week']))]
         raise ValueError('Uncached schedule request: ' + route)
     with patch.dict(schedule.__globals__, OUT=path, request=schedule_request):
         schedule()
@@ -472,8 +482,10 @@ def assemble(root, store):
                 g[side].setdefault('raw_metrics', {}).update(extra[side].get('raw_metrics', {}))
             g['matchup_metrics'].extend(extra['matchup_metrics'])
     payload['slate']['play_mix'] = metrics['payload']['play_mix'].get('slate', {}).get('play_mix')
-    if not payload['games'] or len({str(g['game_id']) for g in payload['games']}) != len(payload['games']):
-        raise ValueError('Empty or duplicate dashboard games')
+    expected = {str(g['game_id']) for g in results['payload']['files']['data/upcoming.json']['games']}
+    actual = {str(g['game_id']) for g in payload['games']}
+    if len(actual) != len(payload['games']) or actual != expected:
+        raise ValueError('Dashboard games differ from verified upcoming slate')
     # The established launch validator expects its original 11 metrics, before play-mix enrichment.
     baseline = copy.deepcopy(payload)
     for g in baseline['games']:
