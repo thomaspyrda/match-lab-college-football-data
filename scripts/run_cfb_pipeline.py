@@ -151,12 +151,13 @@ def split_source(text):
     schedule = text[a:b] + text[d:e]
     anchor = ' future=api("/games",year=now.year,seasonType="regular",week=week)'
     assert schedule.count(anchor) == 1, 'Unexpected CFB schedule boundary'
-    schedule = schedule.replace(anchor, anchor + '\n if week==candidate_weeks[-1]:\n  future += api("/games",year=now.year,seasonType="postseason")')
+    schedule = schedule.replace(anchor, anchor + '\n if week==candidate_weeks[-1]:\n  future += [g for g in api("/games",year=now.year,seasonType="postseason") if g.get("seasonType")=="postseason"]')
     # Postseason provider week numbers restart at 1. Use the latest regular
     # season cutoff for pregame features, and retain the actual phase separately.
     schedule = schedule.replace('if not (now<=kickoff<=end):continue', 'if g.get("completed") or not (now<=kickoff<end):continue')
     schedule = schedule.replace('fl={str(x.get("id")):pickline(x) for x in future_lines}', 'fl={str(x.get("id")):pickline(x) for x in future_lines + (api("/lines",year=now.year,seasonType="postseason") if week==candidate_weeks[-1] else [])}')
     schedule = schedule.replace('"season":now.year,"week":week,"start_date":g.get("startDate")', '"season":now.year,"week":week,"season_type":g.get("seasonType","regular"),"start_date":g.get("startDate")')
+    schedule = schedule.replace(UPCOMING, 'all_upcoming=list({str(g["game_id"]):g for g in all_upcoming}.values())\n' + UPCOMING)
     return dict(common=text[:a], schedule=schedule, results=schedule + text[e:],
                 metrics=text[b:c], players=text[c:d])
 
