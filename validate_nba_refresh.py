@@ -25,8 +25,15 @@ def validate(cache, rankings, current, schedule, now=None):
     if schedule.get('season')!=year:
         raise ValueError('Wrong full-schedule season')
     for team in schedule['teams'].values():
-        if len(team['games'])!=82 or len({g['game_id'] for g in team['games']})!=82:
-            raise ValueError('Expected 82 distinct schedule games/explicit NBA Cup slots')
+        schedule_games = team['games']
+        regular_games = [
+            game for game in schedule_games
+            if not (game.get('nba_cup_final') is True
+                    and game.get('counts_toward_regular_season') is False)
+        ]
+        if (len(regular_games) != 82 or len(schedule_games) > 83
+                or len({game['game_id'] for game in schedule_games}) != len(schedule_games)):
+            raise ValueError('Expected 82 distinct regular-season games or Cup slots, plus at most one Cup final')
     counts={tid:sum(tid in g['teams'] for g in games.values()) for g in games.values() for tid in g['teams']}
     if sum(r['games_played'] for r in season['teams'])!=2*len(games):
         raise ValueError('Rankings game totals do not reconcile')
