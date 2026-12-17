@@ -62,7 +62,15 @@ jobs:
                         output.write('skip=true\n')
                     raise SystemExit(0)
             host = 'https://wisestats.bet/'
-            manifest = get(host + 'publication-manifest.json?prop_dependency=' + str(time.time_ns()))
+            for attempt in range(3):
+                try:
+                    manifest = get(host + 'publication-manifest.json?prop_dependency=' + str(time.time_ns()))
+                    break
+                except (OSError, ValueError) as exc:
+                    if attempt == 2:
+                        raise
+                    print('Retrying live publication manifest:', type(exc).__name__, flush=True)
+                    time.sleep(10 * (attempt + 1))
             assert manifest.get('source_commits', {}).get('sports')
             assert manifest.get('publisher_commit')
             with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
