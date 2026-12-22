@@ -89,9 +89,9 @@ def make_plan(root=ROOT, now=None, fetch=get):
             elif sport == 'cfb':
                 key = os.environ.get('CFBD_API_KEY')
                 if not key: raise ValueError('CFB source credential is unavailable')
-                rows = json.loads(fetch('https://api.collegefootballdata.com/games?year='+str(local.year)+'&seasonType=regular', key))
+                rows = json.loads(fetch('https://api.collegefootballdata.com/games?year='+str(local.year)+'&seasonType=both', key))
                 if not isinstance(rows, list): raise ValueError('CFB source returned an invalid schedule')
-                observed = {str(g['id']): [g['homePoints'], g['awayPoints']] for g in rows if (g.get('homeClassification') == 'fbs' or g.get('awayClassification') == 'fbs') and g.get('completed') and g.get('homePoints') is not None and g.get('awayPoints') is not None and str(g.get('startDate', ''))[:10] <= str(last_day)}
+                observed = {str(g['id']): [g['homePoints'], g['awayPoints']] for g in rows if (g.get('homeClassification') == 'fbs' or g.get('awayClassification') == 'fbs') and g.get('completed') and g.get('homePoints') is not None and g.get('awayPoints') is not None and datetime.fromisoformat(g['startDate'].replace('Z', '+00:00')).astimezone(ET).date() <= last_day}
             else:
                 rows = list(csv.DictReader(io.StringIO(fetch('https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv'))))
                 observed = {r['game_id']: [r['home_score'], r['away_score']] for r in rows if r.get('season') == str(local.year) and r.get('game_type') == 'REG' and r.get('home_score') not in ('', 'NA', None) and r.get('away_score') not in ('', 'NA', None) and r.get('gameday', '9999') <= str(last_day)}

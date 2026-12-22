@@ -18,6 +18,27 @@ class Tests(unittest.TestCase):
    plan=m.make_plan(Path(tmp),NOW,fail)
    for item in plan['sports'].values():
     self.assertTrue(item['statistics']);self.assertEqual(item['status'],'source_unavailable')
+ def test_cfb_probe_includes_bowls_and_eastern_dates(self):
+  from unittest.mock import patch
+  now=datetime(2026,12,22,11,tzinfo=timezone.utc)
+  regular={'id':1,'homeClassification':'fbs','awayClassification':'fbs','completed':True,'homePoints':20,'awayPoints':10,'startDate':'2026-11-28T20:00:00Z'}
+  bowl={**regular,'id':2,'seasonType':'postseason','startDate':'2026-12-22T01:00:00Z'}
+  today={**bowl,'id':3,'startDate':'2026-12-22T18:00:00Z'}
+  scheduled={**bowl,'id':4,'completed':False}
+  def fetch(url, token=None):
+   if 'collegefootballdata' in url:
+    self.assertIn('seasonType=both',url)
+    return json.dumps([regular,bowl,today,scheduled])
+   if 'espn' in url:return '{"events":[]}'
+   return 'game_id,season,game_type,home_score,away_score,gameday\n'
+  with tempfile.TemporaryDirectory() as tmp, patch.dict(m.os.environ,{'CFBD_API_KEY':'test'}):
+   root=Path(tmp);(root/m.STATE).parent.mkdir(parents=True)
+   (root/m.STATE).write_text(json.dumps({'sports':{'cfb':{'finals':{'1':[20,10]}}}}))
+   item=m.make_plan(root,now,fetch)['sports']['cfb']
+   self.assertEqual(item['status'],'checked')
+   self.assertTrue(item['statistics'])
+   self.assertEqual(item['changed_finals'],['2'])
+   self.assertEqual(set(item['observed_finals']),{'1','2'})
  def test_failed_sport_never_advances_watermark(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp);(root/m.PLAN).parent.mkdir(parents=True)
