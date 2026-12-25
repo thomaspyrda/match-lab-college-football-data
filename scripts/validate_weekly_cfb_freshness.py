@@ -9,6 +9,57 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
+
+
+def postseason_evidence(season, completed, now, newest):
+    """Verify feed activity, never use a bowl week or score as a model input."""
+    from run_cfb_pipeline import load, verified_games
+    from daily_work_plan import ET, PLAN
+
+    snapshot = load(DATA / "cfb/pipeline", "results", max_hours=8)
+    if snapshot["season"] != season:
+        raise RuntimeError("CFB ranking and result seasons differ")
+    plan = json.loads((DATA.parent / PLAN).read_text())
+    probe = plan["sports"]["cfb"]
+    today = now.astimezone(ET).date()
+    checked = datetime.fromisoformat(plan["checked_at"])
+    if (probe.get("status") != "checked" or checked.astimezone(ET).date() != today
+            or not timedelta(0) <= now - checked <= timedelta(hours=18)
+            or plan.get("checked_through") != str(today - timedelta(days=1))):
+        raise RuntimeError("CFB daily final-score check is not current")
+    archive = {str(g["game_id"]): [g["result"]["home_points"], g["result"]["away_points"]]
+               for g in completed}
+    if (set(archive) != set(snapshot["completed_game_ids"])
+            or max(int(g.get("week") or 0) for g in completed) != snapshot["through_week"]):
+        raise RuntimeError("CFB ranking history differs from verified regular season")
+    observed = probe["observed_finals"]
+    if not observed:
+        raise RuntimeError("Missing independent CFB final scores")
+    finals = {}
+    bowls = []
+    for game in verified_games(snapshot["payload"]["team_games"]):
+        if not game["completed"]:
+            continue
+        gid = str(game["id"])
+        score = [game["homePoints"], game["awayPoints"]]
+        finals[gid] = score
+        if game.get("seasonType") == "regular" and (gid in observed or gid in archive):
+            if archive.get(gid) != score:
+                raise RuntimeError(f"Missing or changed regular-season final: {gid}")
+        if (game.get("seasonType") == "postseason" and game.get("season") == season
+                and observed.get(gid) == score):
+            kickoff = datetime.fromisoformat(game["startDate"].replace("Z", "+00:00"))
+            if newest < kickoff <= now and now - kickoff <= timedelta(days=8):
+                bowls.append(kickoff)
+    if any(finals.get(gid) != scores for gid, scores in archive.items()):
+        raise RuntimeError("CFB regular-season finals do not match the current provider snapshot")
+    if any(finals.get(gid) != scores for gid, scores in observed.items()):
+        raise RuntimeError("CFB all-season snapshot is missing or disagrees with verified finals")
+    if not bowls:
+        raise RuntimeError(f"CFB results stale: latest regular game {newest.isoformat()}; no recent verified bowl finals")
+    return max(bowls)
+
+
 def check(stage):
     board = json.loads((DATA / "current_rankings.json").read_text())
     season = int(board["season"])
@@ -26,7 +77,8 @@ def check(stage):
         raise RuntimeError("CFB archive has no past completed games")
     newest = max(ts for ts, week in played)
     if now - newest > timedelta(days=8):
-        raise RuntimeError(f"CFB results stale: latest completed game {newest.isoformat()}")
+        bowl = postseason_evidence(season, completed, now, newest)
+        print(f"CFB postseason feed verified through {bowl.isoformat()}; regular-season model cutoff remains {newest.isoformat()}")
     highest = max(week for ts, week in played)
     current = int(board.get("through_week") or 0)
     if highest < current:
