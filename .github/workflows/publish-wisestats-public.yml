@@ -5,6 +5,9 @@ name: Publish WiseStats on public standard runner
       morning_date:
         type: string
         required: false
+      require_current_research:
+        type: boolean
+        default: false
       scheduled_morning:
         type: boolean
         default: false
@@ -82,6 +85,30 @@ jobs:
         node-version: 22
     - name: Install workflow reader
       run: python3 -m pip install PyYAML==6.0.3
+    - name: Validate saved research date and checksum before Prop Lab publication
+      if: inputs.require_current_research == true
+      working-directory: site
+      shell: python
+      env:
+        REQUESTED_DAY: ${{ inputs.morning_date }}
+      run: |
+        import base64, hashlib, json, os
+        from datetime import datetime
+        from pathlib import Path
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo('America/New_York')
+        day = datetime.now(zone).date().isoformat()
+        release = json.loads(Path('.sources/prop-lab/research/prop-lab/runtime/release.json').read_text())
+        built = datetime.fromisoformat(release['built_at'].replace('Z','+00:00'))
+        if not built.tzinfo or day != os.environ['REQUESTED_DAY'] or built.astimezone(zone).date().isoformat() != day:
+            raise SystemExit('Refusing to publish research from a different Eastern date.')
+        raw = base64.b64decode(release['files_gzip_base64'], validate=True)
+        if hashlib.sha256(raw).hexdigest() != release['sha256'] or set(release['status']) != {'nba','nfl','cfb','cbb'}:
+            raise SystemExit('Invalid research package; no automatic recollection.')
+        print('Current four-sport research verified. Publication only; no odds access.')
+    - name: Run offline transfer and live-verification guard tests
+      working-directory: site
+      run: python3 -m unittest discover -s scripts -p 'test_publication_recovery.py' -q
     - name: Build, publish and verify live site
       working-directory: site
       env:

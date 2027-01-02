@@ -174,7 +174,12 @@ jobs:
       env:
         ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
         PROP_LAB_CBB_ONLY: ${{ github.event_name == 'schedule' || inputs.cbb_only == true }}
+        PROP_LAB_RECOVERY_MODE: ${{ github.run_attempt > 1 && 'saved' || (inputs.collect_missing == true && 'missing') || 'normal' }}
       run: |
+        # Keep a publication retry independent of the paid collector.
+        if [[ "$PROP_LAB_RECOVERY_MODE" == saved ]]; then
+          unset ODDS_API_KEY
+        fi
         if [[ -z "${WISESTATS_MORNING_CUTOFF:-}" ]]; then
           exec python3 prop_lab_runtime/collector.py
         fi
@@ -188,9 +193,10 @@ jobs:
   publish-verified-research:
     name: Publish and verify completed Prop Lab research
     needs: collect
-    if: needs.collect.outputs.skip != 'true'
+    if: needs.collect.result == 'success' && needs.collect.outputs.skip != 'true'
     uses: ./.github/workflows/publish-wisestats-public.yml
     with:
+      require_current_research: true
       morning_date: ${{ needs.collect.outputs.morning_date }}
       scheduled_morning: ${{ needs.collect.outputs.scheduled_morning == 'true' }}
     secrets: inherit

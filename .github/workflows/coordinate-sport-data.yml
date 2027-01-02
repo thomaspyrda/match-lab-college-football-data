@@ -614,6 +614,24 @@ jobs:
                     jobs = json.load(response)['jobs']
                 if any(job['name'].startswith('Publish and verify completed Prop Lab research / ')
                        and job['conclusion'] == 'success' for job in jobs):
+                    # A verified partial upload is not proof that every source ran.
+                    # The verified parent and private same-day ledger still gate recovery.
+                    url = 'https://wisestats.bet/prop-lab/data/publication.json?coverage=' + os.environ['PARENT_RUN']
+                    request = urllib.request.Request(url, headers={'Cache-Control':'no-cache'})
+                    with urllib.request.urlopen(request, timeout=30) as response:
+                        receipt = json.load(response)
+                    observed = datetime.fromisoformat(receipt['built_at'].replace('Z','+00:00'))
+                    states = receipt['status']
+                    if observed.astimezone(local.tzinfo).date() != local.date() or not isinstance(states,dict):
+                        raise SystemExit('Current research could not be verified; refusing a blind replay.')
+                    def missing(s):
+                        coverage = receipt.get('coverage',{}).get(s) or {}
+                        return (states.get(s) in (None,'source_error','data_pending') or
+                                any(gap.get('status') in ('source_error','data_pending','research_error')
+                                    for gap in coverage.get('gaps',[])))
+                    if any(missing(s) for s in ('nba','nfl','cfb','cbb')):
+                        print('Source gap after publication; requesting only unresolved research.')
+                        break
                     print(f"Prop Lab already published today: {run['html_url']}")
                     raise SystemExit(0)
 
